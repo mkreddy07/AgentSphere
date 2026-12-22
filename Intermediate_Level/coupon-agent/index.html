@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coupon Agent</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&family=DM+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="aido.css">
+</head>
+<body>
+<header><h1>Coupon Agent</h1><nav><a href="portfolio.html">My apps</a> <button id="out" hidden>Sign out</button></nav></header>
+
+<form id="auth" class="panel stack">
+  <h2>Sign in to your coupons</h2>
+  <input name="email" type="email" placeholder="Email" required>
+  <input name="password" type="password" placeholder="Password (6+ characters)" minlength="6" required>
+  <button class="primary" value="in">Sign in</button>
+  <button value="up">Create account</button>
+</form>
+
+<main id="app" hidden>
+  <section>
+    <div class="bar"><input id="filter" type="search" placeholder="Filter by code, offer or customer"><button class="primary" id="add">New coupon</button></div>
+    <div id="coupons"></div>
+  </section>
+  <section class="chat">
+    <h2>Ask the coupon desk</h2>
+    <div id="log" aria-live="polite"></div>
+    <div class="chips"><button>Create a 20% off coupon for everyone, 5 uses</button><button>Make a one-time coupon for Priya</button><button>Show all my coupons</button></div>
+    <form id="ask" class="bar"><input id="q" placeholder="Redeem SAVE20 for Priya" required><button class="primary">Send</button></form>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form id="edit" method="dialog" class="stack">
+    <h2>New coupon</h2>
+    <label>Code (leave blank to auto-generate)<input name="code" placeholder="SAVE20"></label>
+    <label>Offer<input name="discount" placeholder="20% off" required></label>
+    <label>Details<input name="description" placeholder="Valid on all orders"></label>
+    <label>Who can use it<select name="audience"><option value="everyone">Everyone</option><option value="user">One customer only</option></select></label>
+    <label id="who" hidden>Customer name, email or phone<input name="assigned_to" placeholder="Priya"></label>
+    <label>Total uses (1 = one-time)<input name="max_uses" type="number" min="1" value="1"></label>
+    <label>Expires on (optional)<input name="expires_at" type="date"></label>
+    <button class="primary">Create coupon</button>
+    <button type="button" id="cancel">Cancel</button>
+  </form>
+</dialog>
+
+<dialog id="rd">
+  <form id="redeem" method="dialog" class="stack">
+    <h2>Redeem <span id="rdcode"></span></h2>
+    <label>Customer name, email or phone<input name="customer" placeholder="Priya"></label>
+    <button class="primary">Check and use</button>
+    <button type="button" id="rdcancel">Cancel</button>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="Configuration.js"></script>
+<script src="aido.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const db = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+const FIELDS = "id,code,description,discount,audience,assigned_to,max_uses,used,expires_at,status";
+let coupons = [], history = [], user = null, redeeming = null;
+
+const toast = t => { $("toast").textContent = t; setTimeout(() => $("toast").textContent = "", 5000); };
+const check = ({ data, error }) => { if (error) throw error; return data; };
+const find = code => coupons.find(c => c.code === String(code || "").trim().toUpperCase());
+const text = c => [c.code, c.description, c.discount, c.assigned_to].join(" ").toLowerCase();
+
+async function api(body) {
+  const { data } = await db.auth.getSession();
+  const r = await fetch("/api/llm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session?.access_token },
+    body: JSON.stringify(body)
+  });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok || out.error) throw new Error(out.error?.message || out.error || "Request failed (" + r.status + ")");
+  return out;
+}
+const embed = async input =>
+  JSON.stringify((await api({ type: "embed", model: CONFIG.EMBED_MODEL, input })).data[0].embedding);
+
+/* ---- data ---- */
+const on = {
+  redeem: c => { redeeming = c; $("rdcode").textContent = c.code; $("redeem").reset(); $("rd").showModal(); },
+  usage: async (c, node) => {
+    if (node.querySelector(".log")) return node.querySelector(".log").remove();
+    try { AIDO.showUsage(node, await usage(c, 20)); } catch (e) { toast(e.message); }
+  },
+  copy: c => navigator.clipboard.writeText(c.code).then(() => toast("Copied " + c.code)),
+  remove: c => remove(c).catch(e => toast(e.message))
+};
+function draw() {
+  const f = $("filter").value.toLowerCase();
+  AIDO.list($("coupons"), coupons.filter(c => text(c).includes(f)), on,
+    f ? "No match. Try asking in the chat." : "No coupons yet. Create one, or tell the chat.");
+}
+async function refresh() {
+  coupons = check(await db.from("coupons").select(FIELDS).order("created_at", { ascending: false }));
+  draw();
+}
+async function create(a) {
+  const code = (a.code || "").trim().toUpperCase() || Math.random().toString(36).slice(2, 10).toUpperCase();
+  const audience = a.audience === "user" ? "user" : "everyone";
+  if (audience === "user" && !(a.assigned_to || "").trim()) throw new Error("Tell me which customer this coupon is for");
+  const row = {
+    code, description: a.description || "", discount: a.discount || "", audience,
+    assigned_to: audience === "user" ? a.assigned_to.trim() : "",
+    max_uses: Math.max(1, parseInt(a.max_uses) || 1), expires_at: a.expires_at || null
+  };
+  try { row.embedding = await embed(`${code}. ${row.description}. ${row.discount}. ${row.assigned_to}`); }
+  catch (e) { toast("Saved without smart search: " + e.message); }
+  const { data, error } = await db.from("coupons").insert(row).select(FIELDS).single();
+  if (error) throw new Error(error.code === "23505" ? "Code " + code + " already exists" : error.message);
+  await refresh();
+  return data;
+}
+async function redeem(code, customer) {
+  const out = check(await db.rpc("redeem_coupon", { p_code: code || "", p_customer: customer || "" }));
+  await refresh();
+  return out;
+}
+const usage = async (c, n) => check(await db.from("redemptions").select("customer,outcome,reason,created_at")
+  .eq("coupon_id", c.id).order("created_at", { ascending: false }).limit(n));
+async function remove(c) {
+  if (!confirm(`Delete ${c.code}?`)) return false;
+  check(await db.from("coupons").delete().eq("id", c.id));
+  await refresh();
+  return true;
+}
+async function search(query) {
+  const q = (query || "").trim().toLowerCase();
+  if (!q) return coupons.slice(0, 6);
+  const hit = coupons.filter(c => text(c).includes(q));
+  if (hit.length) return hit.slice(0, 6);
+  try { return check(await db.rpc("match_coupons", { query_embedding: await embed(query), match_count: 3 })); }
+  catch {
+    const w = q.split(/\s+/).filter(x => x.length > 2);
+    return coupons.filter(c => w.some(x => text(c).includes(x))).slice(0, 3);
+  }
+}
+
+/* ---- function calling ---- */
+const str = description => ({ type: "string", description });
+const tool = (name, description, properties, required) =>
+  ({ type: "function", function: { name, description, parameters: { type: "object", properties, required } } });
+const TOOLS = [
+  tool("create_coupon", "Create a coupon", {
+    code: str("Optional code, auto-generated if empty"), discount: str("Offer, e.g. 20% off"), description: str("Details"),
+    audience: { type: "string", enum: ["everyone", "user"] }, assigned_to: str("Customer, when audience is user"),
+    max_uses: { type: "integer", description: "1 = one-time use, more = repeated use" }, expires_at: str("YYYY-MM-DD, optional")
+  }, ["discount"]),
+  tool("redeem_coupon", "Check and use a coupon once. The database accepts or rejects it.",
+    { code: str("Coupon code"), customer: str("Who is using it") }, ["code"]),
+  tool("get_coupon_usage", "Show how a coupon has been used", { code: str("Coupon code") }, ["code"]),
+  tool("search_coupons", "Find coupons by code or by meaning; empty query lists recent ones", { query: str("Code or description") }, []),
+  tool("delete_coupon", "Delete a coupon (the user confirms)", { code: str("Coupon code") }, ["code"])
+];
+
+async function run(name, a, found, usages) {
+  if (name === "search_coupons") { const r = await search(a.query); r.forEach(c => found.set(c.id, c)); return r; }
+  if (name === "create_coupon") { const c = await create(a); found.set(c.id, c); return c; }
+  if (name === "redeem_coupon") {
+    const out = await redeem(a.code, a.customer), c = find(a.code);
+    if (c) { found.set(c.id, c); usages.set(c.id, await usage(c, 5)); }
+    return out;
+  }
+  const c = find(a.code);
+  if (!c) return { error: "No such coupon" };
+  if (name === "get_coupon_usage") {
+    const rows = await usage(c, 20);
+    found.set(c.id, c); usages.set(c.id, rows);
+    return { coupon: c, uses: rows };
+  }
+  if (name === "delete_coupon") { const ok = await remove(c); if (ok) found.delete(c.id); return { deleted: ok }; }
+  return { error: "Unknown tool" };
+}
+
+const remember = (role, content) => {
+  history.push({ role, content });
+  return db.from("coupon_messages").insert({ role, content }).then(check);
+};
+
+async function ask(q) {
+  AIDO.message($("log"), "user", q);
+  const wait = AIDO.message($("log"), "assistant", "Working…");
+  const found = new Map(), usages = new Map();
+  try {
+    await remember("user", q);
+    const system = CONFIG.SYSTEM_PROMPT + "\nToday is " + new Date().toISOString().slice(0, 10) + ".";
+    const messages = [{ role: "system", content: system }, ...history.slice(-12)];
+    let reply = "";
+    for (let i = 0; i < 5 && !reply; i++) {
+      const out = await api({ type: "chat", model: CONFIG.OPENROUTER_MODEL, messages, tools: TOOLS });
+      const m = out.choices[0].message;
+      messages.push(m);
+      if (!m.tool_calls?.length) { reply = m.content || "I couldn't answer that. Try rephrasing."; break; }
+      for (const call of m.tool_calls) {
+        let result;
+        try { result = await run(call.function.name, JSON.parse(call.function.arguments || "{}"), found, usages); }
+        catch (e) { result = { error: e.message }; }
+        messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+      }
+    }
+    wait.textContent = reply || "That took too many steps. Try a simpler request.";
+    await remember("assistant", wait.textContent);
+  } catch (e) {
+    wait.textContent = "Something went wrong: " + e.message;
+  }
+  if (found.size) AIDO.results($("log"), [...found.values()], on, usages);
+}
+
+/* ---- UI events ---- */
+$("add").onclick = () => { $("edit").reset(); $("who").hidden = true; $("dlg").showModal(); };
+$("cancel").onclick = () => $("dlg").close();
+$("edit").elements.audience.onchange = e => $("who").hidden = e.target.value !== "user";
+$("edit").onsubmit = async e => {
+  try { await create(Object.fromEntries(new FormData(e.target))); toast("Coupon created"); }
+  catch (err) { toast(err.message); }
+};
+$("rdcancel").onclick = () => $("rd").close();
+$("redeem").onsubmit = async e => {
+  const c = redeeming;
+  try {
+    const out = await redeem(c.code, new FormData(e.target).get("customer"));
+    AIDO.message($("log"), "assistant", `${c.code}: ${out.message}`);
+    toast(out.message);
+  } catch (err) { toast(err.message); }
+};
+$("filter").oninput = draw;
+$("ask").onsubmit = async e => {
+  e.preventDefault();
+  const q = $("q").value.trim(), btn = e.target.querySelector("button");
+  if (!q || btn.disabled) return;
+  $("q").value = ""; btn.disabled = true;
+  await ask(q);
+  btn.disabled = false;
+};
+document.querySelectorAll(".chips button").forEach(b => b.onclick = () => { $("q").value = b.textContent; $("q").focus(); });
+$("auth").onsubmit = async e => {
+  e.preventDefault();
+  const v = Object.fromEntries(new FormData(e.target)), up = e.submitter?.value === "up";
+  const { data, error } = up ? await db.auth.signUp(v) : await db.auth.signInWithPassword(v);
+  if (error) toast(error.message);
+  else if (up && !data.session) toast("Check your email to confirm, then sign in");
+};
+$("out").onclick = () => db.auth.signOut().then(() => location.reload());
+
+async function start(session) {
+  if (!session || user === session.user.id) return;
+  user = session.user.id;
+  $("auth").hidden = true; $("app").hidden = false; $("out").hidden = false;
+  try {
+    await refresh();
+    history = check(await db.from("coupon_messages").select("role,content").order("id", { ascending: false }).limit(20)).reverse();
+    history.forEach(m => AIDO.message($("log"), m.role, m.content));
+  } catch (e) { toast(e.message); }
+}
+db.auth.onAuthStateChange((_, s) => setTimeout(() => start(s), 0));
+</script>
+</body>
+</html>

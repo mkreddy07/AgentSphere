@@ -1,0 +1,37 @@
+:root{--bg:#f7f3ec;--paper:#fffdf9;--ink:#1f2233;--soft:#6a6f85;--accent:#e4572e;--ok:#0e8f7e;--lock:#8a8d9b;--line:#e6dfd2}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif;color-scheme:light}
+header{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;background:var(--paper);border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:1.5rem}h2{margin:0;font-size:1.15rem}p{margin:0}header a{color:var(--accent);font-weight:600}
+button,input,textarea,select{font:inherit;border-radius:10px;border:1px solid var(--line);padding:10px 14px;background:var(--paper);color:var(--ink)}
+button{cursor:pointer;font-weight:600}.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+:focus-visible{outline:3px solid #f3a58c;outline-offset:2px}
+main{display:grid;grid-template-columns:1.2fr 1fr;gap:20px;max-width:1150px;margin:auto;padding:20px}
+section{min-width:0}.bar{display:flex;gap:10px;margin-bottom:12px}.bar input{flex:1;min-width:0}
+.ticket{display:grid;grid-template-columns:120px 1fr;background:var(--paper);border:1px solid var(--line);border-radius:16px;margin-bottom:12px;overflow:hidden}
+.stub{background:#fff1ea;border-right:2px dashed var(--line);padding:14px 10px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:4px;overflow-wrap:anywhere}
+.disc{font-weight:800;font-size:1.2rem;line-height:1.15;color:var(--accent)}.aud{font-size:.78rem;color:var(--soft)}
+.locked .stub,.expired .stub{background:#eeeef1}.locked .disc,.expired .disc{color:var(--lock)}
+.tbody{padding:14px;min-width:0}.top{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.code{font:700 1.15rem "DM Mono",ui-monospace,monospace;letter-spacing:.05em;overflow-wrap:anywhere}
+.chip{font-size:.78rem;font-weight:700;padding:2px 10px;border-radius:99px;color:#fff;background:var(--ok)}
+.chip.locked{background:var(--lock)}.chip.expired{background:#b5651d}
+.desc{margin:4px 0 8px}.meter{height:8px;border-radius:99px;background:#eee7da;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--ok)}.locked .meter i,.expired .meter i{background:var(--lock)}
+.meta{font-size:.85rem;color:var(--soft);margin-top:4px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.acts button{padding:7px 14px;font-size:.9rem}
+.quiet{border:0;background:none;color:var(--soft)}
+.log{list-style:none;margin:10px 0 0;padding:10px 0 0;border-top:1px dashed var(--line);font-size:.85rem;display:grid;gap:4px}
+.log .accepted b{color:var(--ok)}.log .rejected b{color:#c0392b}
+.chat{display:flex;flex-direction:column;height:calc(100vh - 110px);position:sticky;top:10px;background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:14px}
+#log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;margin:10px 0}#log>*{flex-shrink:0}
+.msg{max-width:88%;padding:9px 13px;border-radius:14px;background:var(--bg);white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.user{align-self:flex-end;background:var(--accent);color:#fff}
+.chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px}.chips button{white-space:nowrap;font-size:.85rem;font-weight:500}
+.empty{color:var(--soft);padding:20px;text-align:center}
+.panel{max-width:380px;margin:8vh auto;padding:24px;background:var(--paper);border-radius:18px;border:1px solid var(--line)}
+.stack{display:grid;gap:10px}.stack label{font-size:.85rem;color:var(--soft);display:grid;gap:4px}
+dialog{border:1px solid var(--line);border-radius:18px;width:min(420px,92vw)}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;z-index:5;max-width:90vw}
+#toast:empty{display:none}
+@media(max-width:760px){main{grid-template-columns:1fr;padding:12px}.chat{order:-1;position:static;height:70vh}.ticket{grid-template-columns:96px 1fr}}

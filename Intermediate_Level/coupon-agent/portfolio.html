@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My cloud portfolio</title><link rel="stylesheet" href="aido.css"></head>
+<body>
+<header><h1>My cloud portfolio</h1><a href="/">Coupon Agent</a></header>
+<main id="apps"></main>
+<script src="Configuration.js"></script>
+<script>
+for (const a of CONFIG.APPS) {
+  const card = document.createElement("section"); card.className = "panel stack";
+  const h = document.createElement("h2"), p = document.createElement("p"), link = document.createElement("a");
+  h.textContent = a.name; p.textContent = a.about; link.textContent = "Open app"; link.href = a.url;
+  card.append(h, p, link); document.getElementById("apps").append(card);
+}
+</script>
+</body></html>
