@@ -1,6 +1,6 @@
 window.CONFIG = {
-  SUPABASE_URL: "https://YOUR-PROJECT.supabase.co",
-  SUPABASE_ANON_KEY: "YOUR-PUBLISHABLE-KEY", // public by design; never put the OpenRouter key here
+  SUPABASE_URL: "https://gklzqghifohiupgwvzlh.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_MZe_SFEj8c0U9tebub4vxg_jdnhpd46", // public by design; never put the OpenRouter key here
   OPENROUTER_MODEL: "nvidia/nemotron-3.5-super-vl:free",
   EMBED_MODEL: "nvidia/nemotron-3-embed-1b:free",
   SYSTEM_PROMPT: `You are Coupon Agent. You manage the signed-in user's coupons using tools.
