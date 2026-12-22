@@ -90,7 +90,8 @@ async function save({ id, ...changes }) {
   for (const k of ["name", "phone", "email", "notes"]) if (changes[k] !== undefined) c[k] = changes[k];
   if (!c.name.trim()) throw new Error("A name is required");
   delete c.id;
-  c.embedding = await embed(`${c.name}. ${c.notes}. ${c.email}`);
+    try { c.embedding = await embed(`${c.name}. ${c.notes}. ${c.email}`); }
+  catch (e) { toast("Saved without smart search: " + e.message); }
   const query = id ? db.from("contacts").update(c).eq("id", id) : db.from("contacts").insert(c);
   const row = check(await query.select(FIELDS).single());
   await refresh();
@@ -107,8 +108,11 @@ async function search(query) {
   const q = query.toLowerCase();
   const byName = contacts.filter(c => c.name.toLowerCase().includes(q));
   if (byName.length) return byName.slice(0, 5);
-  return check(await db.rpc("match_contacts", { query_embedding: await embed(query), match_count: 3 }));
-}
+  try { return check(await db.rpc("match_contacts", { query_embedding: await embed(query), match_count: 3 })); }
+  catch {
+    const words = q.split(/\s+/).filter(w => w.length > 2);
+    return contacts.filter(c => words.some(w => [c.name, c.notes, c.email].join(" ").toLowerCase().includes(w))).slice(0, 3);
+  }}
 
 /* ---- function calling ---- */
 const str = description => ({ type: "string", description });
