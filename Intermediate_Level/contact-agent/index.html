@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contact Agent</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="aido.css">
+</head>
+<body>
+<header><h1>Contact Agent</h1><nav><a href="portfolio.html">My apps</a> <button id="out" hidden>Sign out</button></nav></header>
+
+<form id="auth" class="panel stack">
+  <h2>Sign in to your contacts</h2>
+  <input name="email" type="email" placeholder="Email" required>
+  <input name="password" type="password" placeholder="Password (6+ characters)" minlength="6" required>
+  <button class="primary" value="in">Sign in</button>
+  <button value="up">Create account</button>
+</form>
+
+<main id="app" hidden>
+  <section>
+    <div class="bar"><input id="filter" type="search" placeholder="Filter by name, phone or note"><button class="primary" id="add">Add contact</button></div>
+    <div id="contacts"></div>
+  </section>
+  <section class="chat">
+    <h2>Ask for anyone</h2>
+    <div id="log" aria-live="polite"></div>
+    <div class="chips"><button>Who can fix my plumbing?</button><button>Add a contact</button><button>Show my doctors</button></div>
+    <form id="ask" class="bar"><input id="q" placeholder="Call Priya, or “my dentist”" required><button class="primary">Send</button></form>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form id="edit" method="dialog" class="stack">
+    <h2>Contact details</h2>
+    <input name="id" type="hidden">
+    <input name="name" placeholder="Name" required>
+    <input name="phone" type="tel" placeholder="Phone with country code">
+    <input name="email" type="email" placeholder="Email">
+    <textarea name="notes" rows="4" placeholder="Notes: who they are, how you know them"></textarea>
+    <button class="primary">Save contact</button>
+    <button type="button" id="cancel">Cancel</button>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="Configuration.js"></script>
+<script src="aido.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const db = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+const FIELDS = "id,name,phone,email,notes";
+let contacts = [], history = [], user = null;
+
+const toast = t => { $("toast").textContent = t; setTimeout(() => $("toast").textContent = "", 4000); };
+const check = ({ data, error }) => { if (error) throw error; return data; };
+
+async function api(body) {
+  const { data } = await db.auth.getSession();
+  const r = await fetch("/api/llm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session?.access_token },
+    body: JSON.stringify(body)
+  });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok || out.error) throw new Error(out.error?.message || out.error || "Request failed (" + r.status + ")");
+  return out;
+}
+const embed = async input =>
+  JSON.stringify((await api({ type: "embed", model: CONFIG.EMBED_MODEL, input })).data[0].embedding);
+
+/* ---- data ---- */
+function draw() {
+  const f = $("filter").value.toLowerCase();
+  AIDO.list($("contacts"),
+    contacts.filter(c => [c.name, c.phone, c.email, c.notes].join(" ").toLowerCase().includes(f)),
+    { edit: openForm, remove: c => remove(c.id).catch(e => toast(e.message)) },
+    f ? "No match. Try asking in the chat." : "No contacts yet. Add one, or tell the chat.");
+}
+async function refresh() {
+  contacts = check(await db.from("contacts").select(FIELDS).order("name"));
+  draw();
+}
+async function save({ id, ...changes }) {
+  const old = contacts.find(c => c.id === id);
+  if (id && !old) throw new Error("Contact not found");
+  const c = { name: "", phone: "", email: "", notes: "", ...old };
+  for (const k of ["name", "phone", "email", "notes"]) if (changes[k] !== undefined) c[k] = changes[k];
+  if (!c.name.trim()) throw new Error("A name is required");
+  delete c.id;
+  c.embedding = await embed(`${c.name}. ${c.notes}. ${c.email}`);
+  const query = id ? db.from("contacts").update(c).eq("id", id) : db.from("contacts").insert(c);
+  const row = check(await query.select(FIELDS).single());
+  await refresh();
+  return row;
+}
+async function remove(id) {
+  const c = contacts.find(x => x.id === id);
+  if (!c || !confirm(`Delete ${c.name}?`)) return { deleted: false };
+  check(await db.from("contacts").delete().eq("id", id));
+  await refresh();
+  return { deleted: true };
+}
+async function search(query) {
+  const q = query.toLowerCase();
+  const byName = contacts.filter(c => c.name.toLowerCase().includes(q));
+  if (byName.length) return byName.slice(0, 5);
+  return check(await db.rpc("match_contacts", { query_embedding: await embed(query), match_count: 3 }));
+}
+
+/* ---- function calling ---- */
+const str = description => ({ type: "string", description });
+const tool = (name, description, properties, required) =>
+  ({ type: "function", function: { name, description, parameters: { type: "object", properties, required } } });
+const TOOLS = [
+  tool("search_contacts", "Find contacts by name or by meaning", { query: str("Name or description") }, ["query"]),
+  tool("save_contact", "Add a contact, or update one when id is given",
+    { id: str("Existing id"), name: str("Name"), phone: str("Phone"), email: str("Email"), notes: str("Notes") }, []),
+  tool("delete_contact", "Delete a contact (the user is asked to confirm)", { id: str("Contact id") }, ["id"])
+];
+
+async function run(name, args, found) {
+  if (name === "search_contacts") {
+    const rows = await search(args.query);
+    rows.forEach(r => found.set(r.id, r));
+    return rows;
+  }
+  if (name === "save_contact") {
+    const row = await save(args);
+    found.set(row.id, row);
+    return row;
+  }
+  if (name === "delete_contact") {
+    const out = await remove(args.id);
+    if (out.deleted) found.delete(args.id);
+    return out;
+  }
+  return { error: "Unknown tool" };
+}
+
+const remember = (role, content) => {
+  history.push({ role, content });
+  return db.from("messages").insert({ role, content }).then(check);
+};
+
+async function ask(text) {
+  AIDO.message($("log"), "user", text);
+  const wait = AIDO.message($("log"), "assistant", "Looking…");
+  const found = new Map();
+  try {
+    await remember("user", text);
+    const messages = [{ role: "system", content: CONFIG.SYSTEM_PROMPT }, ...history.slice(-12)];
+    let reply = "";
+    for (let i = 0; i < 5 && !reply; i++) {
+      const out = await api({ type: "chat", model: CONFIG.OPENROUTER_MODEL, messages, tools: TOOLS });
+      const m = out.choices[0].message;
+      messages.push(m);
+      if (!m.tool_calls?.length) { reply = m.content || "I couldn't answer that. Try rephrasing."; break; }
+      for (const call of m.tool_calls) {
+        let result;
+        try { result = await run(call.function.name, JSON.parse(call.function.arguments || "{}"), found); }
+        catch (e) { result = { error: e.message }; }
+        messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+      }
+    }
+    wait.textContent = reply || "That took too many steps. Try a simpler request.";
+    await remember("assistant", wait.textContent);
+  } catch (e) {
+    wait.textContent = "Something went wrong: " + e.message;
+  }
+  if (found.size) AIDO.results($("log"), [...found.values()]);
+}
+
+/* ---- UI events ---- */
+function openForm(c = {}) {
+  const f = $("edit");
+  f.reset();
+  for (const k of ["id", "name", "phone", "email", "notes"]) f.elements[k].value = c[k] || "";
+  $("dlg").showModal();
+}
+$("add").onclick = () => openForm();
+$("cancel").onclick = () => $("dlg").close();
+$("edit").onsubmit = async e => {
+  const v = Object.fromEntries(new FormData(e.target));
+  try { await save(v); toast("Contact saved"); }
+  catch (err) { toast(err.message); openForm(v); }
+};
+$("filter").oninput = draw;
+$("ask").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("q").value.trim(), btn = e.target.querySelector("button");
+  if (!text || btn.disabled) return;
+  $("q").value = ""; btn.disabled = true;
+  await ask(text);
+  btn.disabled = false;
+};
+document.querySelectorAll(".chips button").forEach(b => b.onclick = () => { $("q").value = b.textContent; $("q").focus(); });
+$("auth").onsubmit = async e => {
+  e.preventDefault();
+  const v = Object.fromEntries(new FormData(e.target));
+  const up = e.submitter?.value === "up";
+  const { data, error } = up ? await db.auth.signUp(v) : await db.auth.signInWithPassword(v);
+  if (error) toast(error.message);
+  else if (up && !data.session) toast("Check your email to confirm, then sign in");
+};
+$("out").onclick = () => db.auth.signOut().then(() => location.reload());
+
+async function start(session) {
+  if (!session || user === session.user.id) return;
+  user = session.user.id;
+  $("auth").hidden = true; $("app").hidden = false; $("out").hidden = false;
+  try {
+    await refresh();
+    history = check(await db.from("messages").select("role,content").order("id", { ascending: false }).limit(20)).reverse();
+    history.forEach(m => AIDO.message($("log"), m.role, m.content));
+  } catch (e) { toast(e.message); }
+}
+db.auth.onAuthStateChange((_, s) => setTimeout(() => start(s), 0));
+</script>
+</body>
+</html>

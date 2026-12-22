@@ -1,0 +1,27 @@
+# Environment variables - all agents
+.env
+.env.*
+!.env.example
+
+# IDE files
+.idea/
+**/.idea/
+
+# Dependencies
+node_modules/
+
+# Build files
+dist/
+build/
+
+# Python
+__pycache__/
+.venv/
+venv/
+
+# Java
+target/
+*.class
+
+# macOS
+.DS_Store
