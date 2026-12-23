@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contact Agent</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="aido.css">
+</head>
+<body>
+<header><h1 id="title">Contact Agent</h1><a href="portfolio.html">My portfolio</a><button class="soft" id="logout" hidden>Log out</button></header>
+<form class="auth" id="auth">
+  <strong>Sign in to your contacts</strong>
+  <input id="email" type="email" placeholder="Email" required>
+  <input id="password" type="password" placeholder="Password (8+ characters)" minlength="8" required>
+  <button name="login">Log in</button><button class="soft" name="signup">Create account</button>
+</form>
+<main id="app" hidden>
+  <section>
+    <input id="filter" placeholder="Search contacts">
+    <details><summary>Add a contact or document</summary>
+      <form id="add"><input name="name" placeholder="Name" required><input name="phone" placeholder="Phone with country code"><input name="email" type="email" placeholder="Email"><input name="notes" placeholder="Notes, e.g. AC repair"><button>Save contact</button></form>
+      <p>Upload a text document (.txt or .md)</p><input type="file" id="file" accept=".txt,.md">
+    </details>
+    <div id="list"></div>
+  </section>
+  <section>
+    <div id="chat" aria-live="polite"></div>
+    <small id="typing" hidden>Contact Agent is working…</small>
+    <div id="chips"></div>
+    <form class="row" id="ask"><input id="input" placeholder="Ask about anyone" autocomplete="off" required><button id="send">Send</button></form>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+<script src="Configuration.js"></script>
+<script src="aido.js"></script>
+<script>
+const $ = id => document.getElementById(id), CC = CONFIG.COUNTRY_CODE;
+let token = sessionStorage.getItem("token"), history = [], contacts = [];
+
+async function api(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && body.action !== "login") logout();
+  if (!res.ok) throw new Error(data.error || "Request failed (" + res.status + ")");
+  return data;
+}
+const db = (action, args = {}) => api("/api/db", { ...args, action });
+
+const fn = (name, description, props = {}, required = Object.keys(props)) => ({ type: "function", function: { name, description,
+  parameters: { type: "object", properties: Object.fromEntries(Object.entries(props).map(([k, t]) => [k, { type: t }])), required } } });
+const fields = { name: "string", phone: "string", email: "string", notes: "string" };
+const TOOLS = [
+  fn("add_contact", "Save a new contact", fields, ["name"]),
+  fn("find_contacts", "Find contacts by name, phone or email; empty query lists all", { query: "string" }),
+  fn("search_by_meaning", "Search contacts and documents by meaning", { query: "string" }),
+  fn("update_contact", "Update a contact", { id: "integer", ...fields }, ["id"]),
+  fn("delete_contact", "Delete a contact", { id: "integer" }),
+  fn("save_document", "Store a note or document", { title: "string", text: "string" }),
+  fn("show_contact", "Show call, WhatsApp and email buttons. channel is call, wa or mail", { id: "integer", channel: "string", message: "string" }, ["id"])
+];
+
+async function refresh() { contacts = (await db("find_contacts", { query: "" })).result; draw(); }
+function draw() { const q = $("filter").value.toLowerCase(); aido.contacts(contacts.filter(c => `${c.name} ${c.phone} ${c.email} ${c.notes}`.toLowerCase().includes(q)), CC); }
+
+async function runTool(name, args) {
+  if (name === "show_contact") {
+    const c = contacts.find(c => c.id == args.id);
+    if (!c) return { error: "No contact with that id" };
+    aido.contact(c, CC, args.message, args.channel);
+    return { result: "Buttons shown. The user must tap to act." };
+  }
+  if (name === "delete_contact" && !confirm("Delete this contact?")) return { error: "User cancelled" };
+  if (!TOOLS.some(t => t.function.name === name)) return { error: "Unknown tool" };
+  const out = await db(name, args);
+  if (/^(add|update|delete)_/.test(name)) await refresh();
+  return out;
+}
+
+const llm = {
+  async process(text) {
+    const messages = [{ role: "system", content: CONFIG.SYSTEM_PROMPT }, ...history.slice(-12), { role: "user", content: text }];
+    for (let step = 0; step < 6; step++) {
+      const reply = await api("/api/llm", { model: CONFIG.OPENROUTER_MODEL, messages, tools: TOOLS });
+      messages.push(reply);
+      if (!reply.tool_calls?.length) return reply.content || "Done.";
+      for (const call of reply.tool_calls) {
+        let out;
+        try { out = await runTool(call.function.name, JSON.parse(call.function.arguments || "{}")); }
+        catch (e) { out = { error: e.message }; }
+        messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out) });
+      }
+    }
+    return "That took too many steps. Try a simpler request.";
+  }
+};
+
+async function processReq(text) {
+  if ($("send").disabled) return;
+  aido.message("user", text); aido.typing(true); $("send").disabled = true;
+  try {
+    const answer = await llm.process(text);
+    aido.message("bot", answer);
+    history.push({ role: "user", content: text }, { role: "assistant", content: answer });
+    await db("save_messages", { user: text, assistant: answer });
+  } catch (e) { aido.message("bot", "Could not finish: " + e.message); }
+  aido.typing(false); $("send").disabled = false;
+}
+
+async function init() {
+  $("auth").hidden = true; $("app").hidden = $("logout").hidden = false;
+  aido.init(CONFIG.AGENT_NAME, CONFIG.WELCOME);
+  try {
+    history = (await db("history")).result;
+    history.forEach(m => aido.message(m.role === "user" ? "user" : "bot", m.content));
+    await refresh();
+  } catch (e) { aido.toast(e.message); }
+}
+function logout() { sessionStorage.removeItem("token"); location.reload(); }
+
+$("logout").onclick = logout;
+$("filter").oninput = draw;
+$("auth").onsubmit = async e => {
+  e.preventDefault();
+  try {
+    token = (await db(e.submitter?.name || "login", { email: $("email").value, password: $("password").value })).token;
+    sessionStorage.setItem("token", token); init();
+  } catch (err) { aido.toast(err.message); }
+};
+$("ask").onsubmit = e => { e.preventDefault(); const text = $("input").value.trim(); if (text && !$("send").disabled) { $("input").value = ""; processReq(text); } };
+$("add").onsubmit = async e => {
+  e.preventDefault(); const form = e.target;
+  try { await db("add_contact", Object.fromEntries(new FormData(form))); form.reset(); await refresh(); aido.toast("Contact saved"); }
+  catch (err) { aido.toast(err.message); }
+};
+$("file").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { await db("save_document", { title: f.name, text: await f.text() }); aido.toast("Document saved"); }
+  catch (err) { aido.toast(err.message); }
+  e.target.value = "";
+};
+CONFIG.SUGGESTIONS.forEach(s => { const b = document.createElement("button"); b.className = "soft"; b.textContent = s; b.onclick = () => { $("input").value = s; $("input").focus(); }; $("chips").append(b); });
+if (token) init();
+</script>
+</body>
+</html>
