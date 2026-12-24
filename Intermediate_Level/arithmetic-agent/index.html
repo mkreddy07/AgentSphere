@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arithmetic Agent</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="aido.css">
+</head>
+<body>
+<header><h1>Arithmetic Agent</h1><nav><button id="out" hidden>Sign out</button></nav></header>
+
+<form id="auth" class="panel stack">
+  <h2>Sign in to your calculator</h2>
+  <input name="email" type="email" placeholder="Email" required>
+  <input name="password" type="password" placeholder="Password (6+ characters)" minlength="6" required>
+  <button class="primary" value="in">Sign in</button>
+  <button value="up">Create account</button>
+</form>
+
+<main id="app" hidden>
+  <section class="chat">
+    <h2>Ask in words</h2>
+    <div id="log" aria-live="polite"></div>
+    <form id="ask" class="bar"><input id="q" placeholder="e.g. 2+3, or square root of 144" autocomplete="off" required><button class="primary">Send</button></form>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="Configuration.js"></script>
+<script src="aido.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const db = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+const HELP = "I do one operation at a time: add, subtract, multiply, divide, power or square root. No brackets or equations.";
+const PROMPT = "You turn one simple arithmetic request into one call of the matching tool. " +
+  "Never do the maths yourself. If the request needs more than one operation, brackets or solving an equation, do not call the tool.";
+
+const toast = t => { $("toast").textContent = t; setTimeout(() => $("toast").textContent = "", 5000); };
+
+/* ---- one method per operation: the model picks, the code calculates ---- */
+function add(a, b) { return a + b; }
+function sub(a, b) { return a - b; }
+function mul(a, b) { return a * b; }
+function div(a, b) { return a / b; }
+function power(a, b) { return a ** b; }
+function sqrt(a) { return Math.sqrt(a); }
+
+const METHODS = {
+  add: [add, "Add two numbers: a + b"],
+  sub: [sub, "Subtract: a - b"],
+  mul: [mul, "Multiply: a * b"],
+  div: [div, "Divide: a / b"],
+  power: [power, "Raise a to the power b"],
+  sqrt: [sqrt, "Square root of a"]
+};
+
+const TOOLS = Object.entries(METHODS).map(([name, [fn, description]]) => {
+  const keys = fn.length === 1 ? ["a"] : ["a", "b"];
+  return { type: "function", function: { name, description, parameters: {
+    type: "object",
+    properties: Object.fromEntries(keys.map(k => [k, { type: "number" }])),
+    required: keys
+  } } };
+});
+
+function runMethod(name, args) {
+  if (!Object.hasOwn(METHODS, name)) throw new Error(HELP);
+  const fn = METHODS[name][0];
+  const nums = [args.a, args.b].slice(0, fn.length).map(x => parseFloat(x));
+  if (!nums.every(Number.isFinite)) throw new Error(HELP);
+  const v = fn(...nums);
+  if (!Number.isFinite(v)) throw new Error("That has no number answer (divide by zero or square root of a negative?).");
+  console.log(`Model chose ${name}(${nums.join(", ")})`);
+  return `${name}(${nums.join(", ")}) = ${+v.toPrecision(12)}`;
+}
+
+async function answer(q) {
+  const numbers = q.replace(/,(?=\d{2,3}\b)/g, "").match(/\d+(\.\d+)?/g) || [];
+  if (/[()\[\]{}=]/.test(q) || numbers.length > 2) return HELP;
+
+  const { data } = await db.auth.getSession();
+  const r = await fetch("/api/llm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session?.access_token },
+    body: JSON.stringify({
+      type: "chat", model: CONFIG.OPENROUTER_MODEL, tools: TOOLS,
+      messages: [{ role: "system", content: PROMPT }, { role: "user", content: q }]
+    })
+  });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok || out.error) throw new Error(out.error?.message || out.error || "Request failed (" + r.status + ")");
+
+  const calls = out.choices[0].message.tool_calls;
+  if (calls?.length !== 1) return HELP;
+  return runMethod(calls[0].function.name, JSON.parse(calls[0].function.arguments));
+}
+
+$("ask").onsubmit = async e => {
+  e.preventDefault();
+  const q = $("q").value.trim(), btn = e.target.querySelector("button");
+  if (!q || btn.disabled) return;
+  $("q").value = ""; btn.disabled = true;
+  AIDO.message($("log"), "user", q);
+  const wait = AIDO.message($("log"), "assistant", "Calculating…");
+  try {
+    wait.textContent = await answer(q);
+  } catch (err) {
+    wait.textContent = err.message;
+  }
+  btn.disabled = false;
+};
+
+$("auth").onsubmit = async e => {
+  e.preventDefault();
+  const v = Object.fromEntries(new FormData(e.target)), up = e.submitter?.value === "up";
+  const { data, error } = up ? await db.auth.signUp(v) : await db.auth.signInWithPassword(v);
+  if (error) toast(error.message);
+  else if (up && data.user?.identities?.length === 0) toast("Email already registered. Please sign in.");
+  else if (up && !data.session) toast("Check your email to confirm, then sign in");
+};
+$("out").onclick = () => db.auth.signOut().then(() => location.reload());
+
+db.auth.onAuthStateChange((_, session) => {
+  if (!session) return;
+  $("auth").hidden = true; $("app").hidden = false; $("out").hidden = false;
+});
+</script>
+</body>
+</html>
