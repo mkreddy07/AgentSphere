@@ -1,131 +1,415 @@
+
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arithmetic Agent</title>
-<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="aido.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+
+  <title>Arithmetic Agent</title>
+
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="aido.css">
 </head>
+
 <body>
-<header><h1>Arithmetic Agent</h1><nav><button id="out" hidden>Sign out</button></nav></header>
 
-<form id="auth" class="panel stack">
-  <h2>Sign in to your calculator</h2>
-  <input name="email" type="email" placeholder="Email" required>
-  <input name="password" type="password" placeholder="Password (6+ characters)" minlength="6" required>
-  <button class="primary" value="in">Sign in</button>
-  <button value="up">Create account</button>
-</form>
+  <header>
+    <h1>Arithmetic Agent</h1>
+    <nav>
+      <button id="out" hidden>Sign out</button>
+    </nav>
+  </header>
 
-<main id="app" hidden>
-  <section class="chat">
-    <h2>Ask in words</h2>
-    <div id="log" aria-live="polite"></div>
-    <form id="ask" class="bar"><input id="q" placeholder="e.g. 2+3, or square root of 144" autocomplete="off" required><button class="primary">Send</button></form>
-  </section>
-</main>
-<div id="toast" role="status"></div>
+  <form id="auth" class="panel stack">
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="Configuration.js"></script>
-<script src="aido.js"></script>
-<script>
-const $ = id => document.getElementById(id);
-const db = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
-const HELP = "I do one operation at a time: add, subtract, multiply, divide, power or square root. No brackets or equations.";
-const PROMPT = "You turn one simple arithmetic request into one call of the matching tool. " +
-  "Never do the maths yourself. If the request needs more than one operation, brackets or solving an equation, do not call the tool.";
+    <h2>Sign in to your calculator</h2>
 
-const toast = t => { $("toast").textContent = t; setTimeout(() => $("toast").textContent = "", 5000); };
+    <input
+      name="email"
+      type="email"
+      placeholder="Email"
+      required
+    >
 
-/* ---- one method per operation: the model picks, the code calculates ---- */
-function add(a, b) { return a + b; }
-function sub(a, b) { return a - b; }
-function mul(a, b) { return a * b; }
-function div(a, b) { return a / b; }
-function power(a, b) { return a ** b; }
-function sqrt(a) { return Math.sqrt(a); }
+    <input
+      name="password"
+      type="password"
+      placeholder="Password (6+ characters)"
+      minlength="6"
+      required
+    >
 
-const METHODS = {
-  add: [add, "Add two numbers: a + b"],
-  sub: [sub, "Subtract: a - b"],
-  mul: [mul, "Multiply: a * b"],
-  div: [div, "Divide: a / b"],
-  power: [power, "Raise a to the power b"],
-  sqrt: [sqrt, "Square root of a"]
-};
+    <button class="primary" value="in">Sign in</button>
+    <button value="up">Create account</button>
 
-const TOOLS = Object.entries(METHODS).map(([name, [fn, description]]) => {
-  const keys = fn.length === 1 ? ["a"] : ["a", "b"];
-  return { type: "function", function: { name, description, parameters: {
-    type: "object",
-    properties: Object.fromEntries(keys.map(k => [k, { type: "number" }])),
-    required: keys
-  } } };
-});
+  </form>
 
-function runMethod(name, args) {
-  if (!Object.hasOwn(METHODS, name)) throw new Error(HELP);
-  const fn = METHODS[name][0];
-  const nums = [args.a, args.b].slice(0, fn.length).map(x => parseFloat(x));
-  if (!nums.every(Number.isFinite)) throw new Error(HELP);
-  const v = fn(...nums);
-  if (!Number.isFinite(v)) throw new Error("That has no number answer (divide by zero or square root of a negative?).");
-  console.log(`Model chose ${name}(${nums.join(", ")})`);
-  return `${name}(${nums.join(", ")}) = ${+v.toPrecision(12)}`;
-}
+  <main id="app" hidden>
 
-async function answer(q) {
-  const numbers = q.replace(/,(?=\d{2,3}\b)/g, "").match(/\d+(\.\d+)?/g) || [];
-  if (/[()\[\]{}=]/.test(q) || numbers.length > 2) return HELP;
+    <section class="chat">
 
-  const { data } = await db.auth.getSession();
-  const r = await fetch("/api/llm", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session?.access_token },
-    body: JSON.stringify({
-      type: "chat", model: CONFIG.OPENROUTER_MODEL, tools: TOOLS,
-      messages: [{ role: "system", content: PROMPT }, { role: "user", content: q }]
-    })
-  });
-  const out = await r.json().catch(() => ({}));
-  if (!r.ok || out.error) throw new Error(out.error?.message || out.error || "Request failed (" + r.status + ")");
+      <h2>Ask in words</h2>
 
-  const calls = out.choices[0].message.tool_calls;
-  if (calls?.length !== 1) return HELP;
-  return runMethod(calls[0].function.name, JSON.parse(calls[0].function.arguments));
-}
+      <div id="log" aria-live="polite"></div>
 
-$("ask").onsubmit = async e => {
-  e.preventDefault();
-  const q = $("q").value.trim(), btn = e.target.querySelector("button");
-  if (!q || btn.disabled) return;
-  $("q").value = ""; btn.disabled = true;
-  AIDO.message($("log"), "user", q);
-  const wait = AIDO.message($("log"), "assistant", "Calculating…");
-  try {
-    wait.textContent = await answer(q);
-  } catch (err) {
-    wait.textContent = err.message;
-  }
-  btn.disabled = false;
-};
+      <form id="ask" class="bar">
 
-$("auth").onsubmit = async e => {
-  e.preventDefault();
-  const v = Object.fromEntries(new FormData(e.target)), up = e.submitter?.value === "up";
-  const { data, error } = up ? await db.auth.signUp(v) : await db.auth.signInWithPassword(v);
-  if (error) toast(error.message);
-  else if (up && data.user?.identities?.length === 0) toast("Email already registered. Please sign in.");
-  else if (up && !data.session) toast("Check your email to confirm, then sign in");
-};
-$("out").onclick = () => db.auth.signOut().then(() => location.reload());
+        <input
+          id="q"
+          placeholder="e.g. 2+3, or square root of 144"
+          autocomplete="off"
+          required
+        >
 
-db.auth.onAuthStateChange((_, session) => {
-  if (!session) return;
-  $("auth").hidden = true; $("app").hidden = false; $("out").hidden = false;
-});
-</script>
+        <button class="primary">Send</button>
+
+      </form>
+
+    </section>
+
+  </main>
+
+  <div id="toast" role="status"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+
+  <script src="Configuration.js"></script>
+  <script src="aido.js"></script>
+
+  <script>
+
+    // Get HTML elements using their IDs.
+    const getElementById = elementId => document.getElementById(elementId);
+
+    // Initialize Supabase client.
+    const supabaseClient = supabase.createClient(
+      CONFIG.SUPABASE_URL,
+      CONFIG.SUPABASE_ANON_KEY
+    );
+
+    // Supported arithmetic operations.
+    const HELP_MESSAGE =
+      "I do one operation at a time: add, subtract, multiply, divide, power or square root. No brackets or equations.";
+
+    // Instructions provided to the LLM.
+    const SYSTEM_PROMPT =
+      "You turn one simple arithmetic request into one call of the matching tool. " +
+      "Never do the maths yourself. If the request needs more than one operation, brackets or solving an equation, do not call the tool.";
+
+    // Display notification messages.
+    const showToast = toastMessage => {
+      getElementById("toast").textContent = toastMessage;
+
+      setTimeout(
+        () => getElementById("toast").textContent = "",
+        5000
+      );
+    };
+
+
+    /* ---- One method per operation: the model picks, the code calculates ---- */
+
+    // Subtraction.
+    function subtractNumbers(firstNumber, secondNumber) {
+      return firstNumber - secondNumber;
+    }
+
+    // Multiplication.
+    function multiplyNumbers(firstNumber, secondNumber) {
+      return firstNumber * secondNumber;
+    }
+
+    // Division.
+    function divideNumbers(firstNumber, secondNumber) {
+      return firstNumber / secondNumber;
+    }
+
+    // Power.
+    function calculatePower(baseNumber, exponent) {
+      return baseNumber ** exponent;
+    }
+
+    // Square root.
+    function calculateSquareRoot(number) {
+      return Math.sqrt(number);
+    }
+
+
+    // Map operation names to their corresponding functions and descriptions.
+    const ARITHMETIC_METHODS = {
+
+      add: [addNumbers, "Add two numbers: a + b"],
+
+      sub: [subtractNumbers, "Subtract: a - b"],
+
+      mul: [multiplyNumbers, "Multiply: a * b"],
+
+      div: [divideNumbers, "Divide: a / b"],
+
+      power: [calculatePower, "Raise a to the power b"],
+
+      sqrt: [calculateSquareRoot, "Square root of a"]
+
+    };
+
+
+    // Convert arithmetic methods into LLM function tool definitions.
+    const AVAILABLE_TOOLS = Object.entries(ARITHMETIC_METHODS).map(
+      ([methodName, [methodFunction, methodDescription]]) => {
+
+        const parameterNames =
+          methodFunction.length === 1
+            ? ["a"]
+            : ["a", "b"];
+
+        return {
+          type: "function",
+
+          function: {
+            name: methodName,
+
+            description: methodDescription,
+
+            parameters: {
+              type: "object",
+
+              properties: Object.fromEntries(
+                parameterNames.map(parameterName => [
+                  parameterName,
+                  { type: "number" }
+                ])
+              ),
+
+              required: parameterNames
+            }
+          }
+        };
+
+      }
+    );
+
+
+    // Execute the arithmetic method selected by the LLM.
+    function executeArithmeticMethod(methodName, methodArguments) {
+
+      if (!Object.hasOwn(ARITHMETIC_METHODS, methodName)) {
+        throw new Error(HELP_MESSAGE);
+      }
+
+      const selectedMethod = ARITHMETIC_METHODS[methodName][0];
+
+      const numericArguments = [
+        methodArguments.a,
+        methodArguments.b
+      ]
+        .slice(0, selectedMethod.length)
+        .map(argument => parseFloat(argument));
+
+      if (!numericArguments.every(Number.isFinite)) {
+        throw new Error(HELP_MESSAGE);
+      }
+
+      const calculationResult = selectedMethod(...numericArguments);
+
+      if (!Number.isFinite(calculationResult)) {
+        throw new Error(
+          "That has no number answer (divide by zero or square root of a negative?)."
+        );
+      }
+
+      console.log(
+        `Model chose ${methodName}(${numericArguments.join(", ")})`
+      );
+
+      return `${methodName}(${numericArguments.join(", ")}) = ${+calculationResult.toPrecision(12)}`;
+
+    }
+
+
+    // Send the user's arithmetic request to the LLM and process its tool call.
+    async function getArithmeticAnswer(userQuestion) {
+
+      const extractedNumbers =
+        userQuestion
+          .replace(/,(?=\d{2,3}\b)/g, "")
+          .match(/\d+(\.\d+)?/g) || [];
+
+      if (/[()\[\]{}=]/.test(userQuestion) || extractedNumbers.length > 2) {
+        return HELP_MESSAGE;
+      }
+
+      // Retrieve the current authenticated session.
+      const { data } = await supabaseClient.auth.getSession();
+
+      // Send the request to the backend LLM API.
+      const apiResponse = await fetch("/api/llm", {
+
+        method: "POST",
+
+        headers: {
+          "Content-Type": "application/json",
+
+          Authorization:
+            "Bearer " + data.session?.access_token
+        },
+
+        body: JSON.stringify({
+
+          type: "chat",
+
+          model: CONFIG.OPENROUTER_MODEL,
+
+          tools: AVAILABLE_TOOLS,
+
+          messages: [
+            {
+              role: "system",
+              content: SYSTEM_PROMPT
+            },
+            {
+              role: "user",
+              content: userQuestion
+            }
+          ]
+
+        })
+
+      });
+
+
+      // Read the API response.
+      const responseData = await apiResponse.json().catch(() => ({}));
+
+      if (!apiResponse.ok || responseData.error) {
+
+        throw new Error(
+          responseData.error?.message ||
+          responseData.error ||
+          "Request failed (" + apiResponse.status + ")"
+        );
+
+      }
+
+
+      // Extract the function call selected by the LLM.
+      const toolCalls = responseData.choices[0].message.tool_calls;
+
+      if (toolCalls?.length !== 1) {
+        return HELP_MESSAGE;
+      }
+
+      // Execute the selected arithmetic function.
+      return executeArithmeticMethod(
+        toolCalls[0].function.name,
+        JSON.parse(toolCalls[0].function.arguments)
+      );
+
+    }
+
+
+    // Handle user arithmetic questions.
+    getElementById("ask").onsubmit = async event => {
+
+      event.preventDefault();
+
+      const userQuestion = getElementById("q").value.trim();
+
+      const sendButton = event.target.querySelector("button");
+
+      if (!userQuestion || sendButton.disabled) return;
+
+      getElementById("q").value = "";
+
+      sendButton.disabled = true;
+
+      // Display the user's question.
+      AIDO.message(
+        getElementById("log"),
+        "user",
+        userQuestion
+      );
+
+      // Display a temporary calculation message.
+      const assistantMessage = AIDO.message(
+        getElementById("log"),
+        "assistant",
+        "Calculating…"
+      );
+
+      try {
+
+        assistantMessage.textContent =
+          await getArithmeticAnswer(userQuestion);
+
+      } catch (error) {
+
+        assistantMessage.textContent = error.message;
+
+      }
+
+      sendButton.disabled = false;
+
+    };
+
+
+    // Handle user sign-in and account creation.
+    getElementById("auth").onsubmit = async event => {
+
+      event.preventDefault();
+
+      const formValues = Object.fromEntries(
+        new FormData(event.target)
+      );
+
+      const isSignUp =
+        event.submitter?.value === "up";
+
+      const { data, error } = isSignUp
+
+        ? await supabaseClient.auth.signUp(formValues)
+
+        : await supabaseClient.auth.signInWithPassword(formValues);
+
+
+      if (error) {
+
+        showToast(error.message);
+
+      } else if (isSignUp && data.user?.identities?.length === 0) {
+
+        showToast("Email already registered. Please sign in.");
+
+      } else if (isSignUp && !data.session) {
+
+        showToast("Check your email to confirm, then sign in");
+
+      }
+
+    };
+
+
+    // Handle user sign-out.
+    getElementById("out").onclick = () =>
+      supabaseClient.auth.signOut().then(() => location.reload());
+
+
+    // Monitor authentication state changes.
+    supabaseClient.auth.onAuthStateChange(
+      (eventName, currentSession) => {
+
+        if (!currentSession) return;
+
+        getElementById("auth").hidden = true;
+
+        getElementById("app").hidden = false;
+
+        getElementById("out").hidden = false;
+
+      }
+    );
+
+  </script>
+
 </body>
 </html>

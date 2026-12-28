@@ -1,34 +1,170 @@
+
 // The only server code: checks the login, adds the secret key, forwards to OpenRouter.
-const clean = v => (v || "").replace(/^[\s"']+|[\s"',]+$/g, "");
 
-export default async function handler(req, res) {
+// Remove unwanted spaces and quotation marks from environment variable values.
+const cleanEnvironmentValue = environmentValue =>
+  (environmentValue || "").replace(/^[\s"']+|[\s"',]+$/g, "");
+
+
+export default async function handler(request, response) {
+
   try {
-    if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
-    const SUPABASE_URL = clean(process.env.SUPABASE_URL);
-    const SUPABASE_ANON_KEY = clean(process.env.SUPABASE_ANON_KEY);
-    const OPENROUTER_API_KEY = clean(process.env.OPENROUTER_API_KEY);
-    const missing = Object.entries({ SUPABASE_URL, SUPABASE_ANON_KEY, OPENROUTER_API_KEY })
-      .filter(([, v]) => !v).map(([k]) => k);
-    if (missing.length) return res.status(500).json({ error: "Missing env vars: " + missing.join(", ") });
 
-    const who = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-      headers: { apikey: SUPABASE_ANON_KEY, Authorization: req.headers.authorization || "" }
-    });
-    if (!who.ok) return res.status(401).json({ error: "Please sign in again" });
+    // Allow only POST requests.
+    if (request.method !== "POST") {
+      return response.status(405).json({
+        error: "POST only"
+      });
+    }
 
-    const { type, model, messages, tools, input } = req.body || {};
-    if (!String(model).endsWith(":free")) return res.status(400).json({ error: "Only free models are allowed" });
-    const embed = type === "embed";
-    const r = await fetch(`https://openrouter.ai/api/v1/${embed ? "embeddings" : "chat/completions"}`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify(embed ? { model, input } : { model, messages, tools, max_tokens: 1500, reasoning: { enabled: false } })
+
+    // Read and clean environment variables.
+    const SUPABASE_URL =
+      cleanEnvironmentValue(process.env.SUPABASE_URL);
+
+    const SUPABASE_ANON_KEY =
+      cleanEnvironmentValue(process.env.SUPABASE_ANON_KEY);
+
+    const OPENROUTER_API_KEY =
+      cleanEnvironmentValue(process.env.OPENROUTER_API_KEY);
+
+
+    // Identify missing environment variables.
+    const missingEnvironmentVariables = Object.entries({
+      SUPABASE_URL,
+      SUPABASE_ANON_KEY,
+      OPENROUTER_API_KEY
+    })
+      .filter(([, environmentValue]) => !environmentValue)
+      .map(([environmentVariableName]) => environmentVariableName);
+
+
+    if (missingEnvironmentVariables.length) {
+      return response.status(500).json({
+        error:
+          "Missing env vars: " +
+          missingEnvironmentVariables.join(", ")
+      });
+    }
+
+
+    // Verify the user's authentication with Supabase.
+    const authenticationResponse = await fetch(
+      `${SUPABASE_URL}/auth/v1/user`,
+      {
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+
+          Authorization: request.headers.authorization || ""
+        }
+      }
+    );
+
+
+    if (!authenticationResponse.ok) {
+      return response.status(401).json({
+        error: "Please sign in again"
+      });
+    }
+
+
+    // Extract request details sent by the frontend.
+    const {
+      type: requestType,
+      model: modelName,
+      messages,
+      tools,
+      input
+    } = request.body || {};
+
+
+    // Allow only free OpenRouter models.
+    if (!String(modelName).endsWith(":free")) {
+      return response.status(400).json({
+        error: "Only free models are allowed"
+      });
+    }
+
+
+    // Identify whether the request is for embeddings.
+    const isEmbeddingRequest = requestType === "embed";
+
+
+    // Forward the request to the appropriate OpenRouter endpoint.
+    const openRouterResponse = await fetch(
+      `https://openrouter.ai/api/v1/${
+        isEmbeddingRequest ? "embeddings" : "chat/completions"
+      }`,
+      {
+
+        method: "POST",
+
+        headers: {
+          Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+
+          "Content-Type": "application/json"
+        },
+
+        body: JSON.stringify(
+
+          isEmbeddingRequest
+
+            ? {
+                model: modelName,
+                input
+              }
+
+            : {
+                model: modelName,
+                messages,
+                tools,
+                max_tokens: 1500,
+                reasoning: {
+                  enabled: false
+                }
+              }
+
+        )
+
+      }
+    );
+
+
+    // Read the response returned by OpenRouter.
+    const openRouterResponseBody = await openRouterResponse.text();
+
+    let responseData;
+
+
+    // Convert the response body into JSON.
+    try {
+
+      responseData = JSON.parse(openRouterResponseBody);
+
+    } catch {
+
+      responseData = {
+        error:
+          "OpenRouter replied (" +
+          openRouterResponse.status +
+          "): " +
+          openRouterResponseBody.slice(0, 300)
+      };
+
+    }
+
+
+    // Send the OpenRouter response back to the frontend.
+    response.status(openRouterResponse.status).json(responseData);
+
+
+  } catch (error) {
+
+    // Handle unexpected server errors.
+    response.status(500).json({
+      error: "Server error: " + error.message
     });
-    const body = await r.text();
-    let data;
-    try { data = JSON.parse(body); } catch { data = { error: "OpenRouter replied (" + r.status + "): " + body.slice(0, 300) }; }
-    res.status(r.status).json(data);
-  } catch (e) {
-    res.status(500).json({ error: "Server error: " + e.message });
+
   }
+
 }
