@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="en">
 <head>
@@ -90,14 +89,11 @@
 
     // Supported arithmetic operations.
     const HELP_MESSAGE =
-      "I do one operation at a time: add, subtract, multiply, divide, power or square root. No brackets or equations.";
+      "I do one operation at a time: subtract, multiply, divide, power or square root. No brackets or equations.";
 
     // Instructions provided to the LLM.
-    const SYSTEM_PROMPT =
-      "You turn one simple arithmetic request into one call of the matching tool. " +
-      "Never do the maths yourself. If the request needs more than one operation, brackets or solving an equation, do not call the tool.";
-
-    // Display notification messages.
+    const SYSTEM_PROMPT = CONFIG.SYSTEM_PROMPT
+        // Display notification messages.
     const showToast = toastMessage => {
       getElementById("toast").textContent = toastMessage;
 
@@ -301,7 +297,7 @@
       const toolCalls = responseData.choices[0].message.tool_calls;
 
       if (toolCalls?.length !== 1) {
-        return HELP_MESSAGE;
+        return responseData.choices[0].message.content || HELP_MESSAGE;
       }
 
       // Execute the selected arithmetic function.
