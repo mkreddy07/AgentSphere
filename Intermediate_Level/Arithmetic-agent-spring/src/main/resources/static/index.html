@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Arithmetic Agent</title>
+    <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/css/arithmetic.css">
+</head>
+<body>
+
+<header>
+    <h1>Arithmetic Agent</h1>
+</header>
+
+<main>
+    <section class="chat">
+        <h2>Ask in words</h2>
+
+        <div id="log" aria-live="polite"></div>
+
+        <form id="ask" class="bar">
+            <input
+                    id="q"
+                    placeholder="e.g. 12 * 3, or square root of 144"
+                    autocomplete="off"
+                    maxlength="500"
+                    required
+            >
+            <button class="primary">Send</button>
+        </form>
+    </section>
+</main>
+
+<script src="/js/arithmetic.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>
